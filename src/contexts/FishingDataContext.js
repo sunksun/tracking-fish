@@ -325,14 +325,12 @@ export function FishingDataProvider({ children }) {
       fisherInfo: isResearcher && selectedFisher ? {
         id: selectedFisher.id,
         name: selectedFisher.name,
-        phone: selectedFisher.phone,
         village: selectedFisher.village,
         district: selectedFisher.district,
         province: selectedFisher.province
       } : {
         id: user.id,
         name: user.name,
-        phone: user.phone,
         village: user.village,
         district: user.district,
         province: user.province
@@ -341,7 +339,6 @@ export function FishingDataProvider({ children }) {
       recordedBy: isResearcher && selectedFisher ? {
         id: user.id,
         name: user.name,
-        phone: user.phone,
         role: user.role
       } : null
     };

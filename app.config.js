@@ -4,7 +4,7 @@ export default {
   expo: {
     name: "tracking-fish-ai",
     slug: "tracking-fish-ai",
-    version: "1.0.8",
+    version: "1.1.0",
     orientation: "portrait",
     icon: "./assets/icon.png",
     userInterfaceStyle: "light",
@@ -16,7 +16,7 @@ export default {
     ios: {
       supportsTablet: true,
       bundleIdentifier: "com.trackingfish.app",
-      buildNumber: "8",
+      buildNumber: "9",
       config: {
         usesNonExemptEncryption: false
       },
@@ -29,7 +29,7 @@ export default {
     },
     android: {
       package: "com.trackingfish.app",
-      versionCode: 22,
+      versionCode: 23,
       adaptiveIcon: {
         foregroundImage: "./assets/adaptive-icon.png",
         backgroundColor: "#2F5BA8"
@@ -76,7 +76,9 @@ export default {
       firebaseAppId: process.env.FIREBASE_APP_ID,
       // เฟส 2: URL ของ fish_api (endpoint วิเคราะห์ภาพปลา) — ต้องเป็น LAN IP ของเครื่องที่รัน API
       // เช่น http://192.168.1.50:8000  (ดู IP: ipconfig getifaddr en0)  อย่าใช้ localhost บนมือถือจริง
-      aiApiUrl: process.env.AI_API_URL
+      aiApiUrl: process.env.AI_API_URL,
+      // Dashboard base URL for /api/mobile-login (PIN sign-in → Firebase custom token)
+      dashboardApiUrl: process.env.DASHBOARD_API_URL || 'https://mekongfish.info'
     }
   }
 };
