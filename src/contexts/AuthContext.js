@@ -1,7 +1,17 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import { Alert } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import Constants from 'expo-constants';
+import { signInWithCustomToken, signOut as firebaseSignOut } from 'firebase/auth';
+import { doc, getDoc } from 'firebase/firestore';
 import { FirebaseService } from '../services/FirebaseService';
+import { auth, db } from '../config/firebase';
+
+// Privacy remediation: login = phone number + PIN, verified by the dashboard
+// (/api/mobile-login), which returns a Firebase custom token. Every Firestore
+// request then carries request.auth (uid = users document id, claim role), so
+// the database no longer has to be world-readable.
+const DASHBOARD_API_URL = Constants.expoConfig?.extra?.dashboardApiUrl || 'https://mekongfish.info';
 
 const AuthContext = createContext();
 
@@ -19,8 +29,13 @@ export function AuthProvider({ children }) {
   const loadStoredUser = async () => {
     try {
       const storedUser = await AsyncStorage.getItem('currentUser');
-      if (storedUser) {
+      // The Firebase session (persisted by initializeAuth) must still be valid;
+      // a profile left over from the phone-only login of version 1.0.8 is discarded.
+      await auth.authStateReady();
+      if (storedUser && auth.currentUser && JSON.parse(storedUser).id === auth.currentUser.uid) {
         setUser(JSON.parse(storedUser));
+      } else if (storedUser) {
+        await AsyncStorage.multiRemove(['currentUser', 'selectedFisher']);
       }
 
       // โหลดข้อมูลชาวประมงที่เลือก (ถ้ามี)
@@ -35,70 +50,42 @@ export function AuthProvider({ children }) {
     }
   };
 
-  // Login with phone number (Firebase integration)
-  const loginWithPhoneNumber = async (phoneNumber) => {
+  // Login with phone number + PIN (dashboard verifies, returns a custom token)
+  const loginWithPhoneNumber = async (phoneNumber, pin) => {
     try {
       setLoading(true);
-      
-      // Format phone number (remove any formatting, ensure starts with 0)
-      let formattedPhone = phoneNumber.replace(/[-\s]/g, '');
-      if (!formattedPhone.startsWith('0')) {
-        formattedPhone = '0' + formattedPhone;
-      }
+      let formattedPhone = String(phoneNumber || '').replace(/[-\s]/g, '');
+      if (!formattedPhone.startsWith('0')) formattedPhone = '0' + formattedPhone;
 
-      // Try to get user from Firebase first
-      const firebaseResult = await FirebaseService.getUser(formattedPhone);
-      
-      let userData;
-      
-      if (firebaseResult.success) {
-        // User exists in Firebase
-        userData = firebaseResult.user;
-
-        // Update last login time in Firebase (non-blocking)
-        try {
-          await FirebaseService.updateUser(userData.id, {
-            lastLoginAt: new Date().toISOString()
-          });
-          if (__DEV__) console.log('✅ Updated lastLoginAt in Firebase');
-        } catch (error) {
-          // ไม่ต้อง block การ login ถ้า update ล้มเหลว
-          if (__DEV__) console.warn('⚠️ Could not update lastLoginAt:', error.message);
-        }
-
-        userData.lastLoginAt = new Date().toISOString();
-      } else {
-        // User not found in Firebase
+      let res;
+      try {
+        res = await fetch(`${DASHBOARD_API_URL}/api/mobile-login`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ phone: formattedPhone, pin: String(pin || '') }),
+        });
+      } catch (networkError) {
         setLoading(false);
-        Alert.alert(
-          'ไม่พบข้อมูลผู้ใช้',
-          'เบอร์โทรศัพท์นี้ไม่ได้ลงทะเบียนในระบบ กรุณาติดต่อผู้ดูแลระบบ'
-        );
-        return { success: false, error: 'User not found' };
+        Alert.alert('เชื่อมต่อไม่ได้', 'ต้องต่ออินเทอร์เน็ตเพื่อเข้าสู่ระบบ กรุณาลองใหม่อีกครั้ง');
+        return { success: false, error: 'network' };
       }
-
-      // Check if user is active
-      if (userData.status === 'inactive') {
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok || !body.success || !body.token) {
         setLoading(false);
-        Alert.alert(
-          'บัญชีถูกปิดการใช้งาน',
-          'บัญชีของคุณถูกปิดการใช้งาน กรุณาติดต่อผู้ดูแลระบบ'
-        );
-        return { success: false, error: 'Account inactive' };
+        Alert.alert('เข้าสู่ระบบไม่สำเร็จ', body.error || 'เบอร์โทรศัพท์หรือรหัส PIN ไม่ถูกต้อง');
+        return { success: false, error: body.error || 'login failed' };
       }
 
-      // Save user data locally
+      await signInWithCustomToken(auth, body.token);
+      const userData = body.user;          // own profile only; no phone number
       setUser(userData);
       await AsyncStorage.setItem('currentUser', JSON.stringify(userData));
-
       setLoading(false);
-      Alert.alert('เข้าสู่ระบบสำเร็จ', `ยินดีต้อนรับ ${userData.name}`);
-      
+      Alert.alert('เข้าสู่ระบบสำเร็จ', `ยินดีต้อนรับ ${userData.name || ''}`);
       return { success: true, user: userData };
     } catch (error) {
       setLoading(false);
       console.error('Error logging in:', error);
-      
       Alert.alert('เกิดข้อผิดพลาด', 'เกิดข้อผิดพลาดในการเข้าสู่ระบบ');
       return { success: false, error: 'Login failed' };
     }
@@ -107,6 +94,7 @@ export function AuthProvider({ children }) {
   // Sign out
   const signOut = async () => {
     try {
+      await firebaseSignOut(auth).catch(() => {});
       setUser(null);
       setSelectedFisher(null);
       await AsyncStorage.removeItem('currentUser');
@@ -148,20 +136,23 @@ export function AuthProvider({ children }) {
 
   // Get user profile from Firebase
   const refreshUserProfile = async () => {
-    if (!user?.phoneNumber) return;
-    
+    if (!user?.id || !auth.currentUser) return;
     try {
-      const result = await FirebaseService.getUser(user.phoneNumber);
-      
-      if (result.success) {
-        const updatedUser = result.user;
-        setUser(updatedUser);
-        await AsyncStorage.setItem('currentUser', JSON.stringify(updatedUser));
-        return { success: true };
-      } else {
-        console.log('User not found in Firebase, keeping local data');
-        return { success: false, error: 'User not found' };
-      }
+      const snap = await getDoc(doc(db, 'users', user.id));
+      if (!snap.exists()) return { success: false, error: 'User not found' };
+      const d = snap.data();
+      const updatedUser = {
+        ...user,
+        name: d.name || user.name,
+        role: d.role || user.role,
+        fisherCode: d.fisherCode || user.fisherCode || null,
+        village: d.village || '',
+        district: d.district || '',
+        province: d.province || '',
+      };
+      setUser(updatedUser);
+      await AsyncStorage.setItem('currentUser', JSON.stringify(updatedUser));
+      return { success: true };
     } catch (error) {
       console.error('Error refreshing user profile:', error);
       return { success: false, error: error.message };
@@ -206,7 +197,7 @@ export function AuthProvider({ children }) {
     clearSelectedFisher,
     refreshUserProfile,
     updateUserProfile,
-    isAuthenticated: !!user,
+    isAuthenticated: !!user && !!auth.currentUser,
     isResearcher: user?.role === 'researcher',
     isFisher: user?.role === 'fisher'
   };

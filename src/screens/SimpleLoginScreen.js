@@ -25,6 +25,7 @@ const COLORS = {
 export default function SimpleLoginScreen() {
   const { loginWithPhoneNumber, loading } = useAuth();
   const [phoneNumber, setPhoneNumber] = useState('');
+  const [pin, setPin] = useState('');
 
   const handlePhoneChange = (text) => {
     const digits = text.replace(/\D/g, '');
@@ -46,12 +47,16 @@ export default function SimpleLoginScreen() {
       Alert.alert('เบอร์โทรศัพท์ไม่ถูกต้อง', 'กรุณากรอกเบอร์โทรศัพท์ให้ครบ 10 หลัก');
       return;
     }
-    await loginWithPhoneNumber(phoneNumber);
+    if (!/^\d{4,6}$/.test(pin)) {
+      Alert.alert('รหัส PIN ไม่ถูกต้อง', 'กรุณากรอกรหัส PIN 4–6 หลักที่ได้รับจากทีมวิจัย');
+      return;
+    }
+    await loginWithPhoneNumber(phoneNumber, pin);
   };
 
-  const handlePhoneSubmit = () => {
+  const handlePinSubmit = () => {
     Keyboard.dismiss();
-    if (phoneNumber.length === 10) {
+    if (phoneNumber.length === 10 && pin.length >= 4) {
       handleLogin();
     }
   };
@@ -100,7 +105,7 @@ export default function SimpleLoginScreen() {
             {/* ฟอร์ม — ลอยบนแผ่น sand */}
             <View style={styles.panel}>
               <Text style={styles.panelHeading}>เข้าใช้งาน</Text>
-              <Text style={styles.panelSub}>กรอกเบอร์โทรศัพท์ของคุณเพื่อเริ่มใช้งาน</Text>
+              <Text style={styles.panelSub}>กรอกเบอร์โทรศัพท์และรหัส PIN ที่ได้รับจากทีมวิจัย</Text>
 
               <TextInput
                 label="เบอร์โทรศัพท์"
@@ -111,8 +116,23 @@ export default function SimpleLoginScreen() {
                 style={styles.input}
                 maxLength={12}
                 left={<TextInput.Icon icon="phone" />}
+                returnKeyType="next"
+                outlineColor="#D8D3C4"
+                activeOutlineColor={COLORS.riverMid}
+              />
+
+              <TextInput
+                label="รหัส PIN"
+                value={pin}
+                onChangeText={(t) => setPin(t.replace(/\D/g, '').slice(0, 6))}
+                keyboardType="number-pad"
+                secureTextEntry
+                mode="outlined"
+                style={styles.input}
+                maxLength={6}
+                left={<TextInput.Icon icon="lock" />}
                 returnKeyType="done"
-                onSubmitEditing={handlePhoneSubmit}
+                onSubmitEditing={handlePinSubmit}
                 blurOnSubmit
                 outlineColor="#D8D3C4"
                 activeOutlineColor={COLORS.riverMid}
@@ -124,7 +144,7 @@ export default function SimpleLoginScreen() {
                 style={styles.loginButton}
                 contentStyle={styles.loginButtonContent}
                 labelStyle={styles.loginButtonLabel}
-                disabled={phoneNumber.length !== 10 || loading}
+                disabled={phoneNumber.length !== 10 || pin.length < 4 || loading}
                 buttonColor={COLORS.sunrise}
                 loading={loading}
               >
